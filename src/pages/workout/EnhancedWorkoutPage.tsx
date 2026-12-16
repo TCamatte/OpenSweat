@@ -10,35 +10,28 @@ import GuidedWorkout from '@/components/workout/GuidedWorkout';
 type WorkoutPageView = 'main' | 'templates' | 'builder' | 'guided' | 'myWorkouts';
 
 export default function EnhancedWorkoutPage() {
-  const { bluetooth, connectedEquipment } = useAppStore();
+  const { bluetooth } = useAppStore();
   const [currentView, setCurrentView] = useState<WorkoutPageView>('main');
   const [workoutPlans, setWorkoutPlans] = useState<WorkoutPlan[]>([]);
-  const [templates, setTemplates] = useState<WorkoutPlan[]>([]);
+  const [templates] = useState<WorkoutPlan[]>(createWorkoutTemplates);
   const [selectedWorkout, setSelectedWorkout] = useState<WorkoutPlan | null>(null);
   const [editingWorkout, setEditingWorkout] = useState<WorkoutPlan | null>(null);
 
+  // Bump to (re)load the user's workouts from storage
+  const [workoutsVersion, setWorkoutsVersion] = useState(0);
+  const loadWorkouts = () => setWorkoutsVersion(v => v + 1);
+
   useEffect(() => {
-    loadWorkouts();
-    loadTemplates();
-  }, []);
-
-  const loadWorkouts = async () => {
-    try {
-      const userWorkouts = await storageManager.getWorkouts({ isTemplate: false });
-      setWorkoutPlans(userWorkouts);
-    } catch (error) {
-      console.error('Failed to load workouts:', error);
-    }
-  };
-
-  const loadTemplates = async () => {
-    try {
-      const workoutTemplates = createWorkoutTemplates();
-      setTemplates(workoutTemplates);
-    } catch (error) {
-      console.error('Failed to load templates:', error);
-    }
-  };
+    let cancelled = false;
+    storageManager.getWorkouts({ isTemplate: false })
+      .then(userWorkouts => {
+        if (!cancelled) setWorkoutPlans(userWorkouts);
+      })
+      .catch(error => console.error('Failed to load workouts:', error));
+    return () => {
+      cancelled = true;
+    };
+  }, [workoutsVersion]);
 
   const handleStartWorkout = (workout: WorkoutPlan) => {
     if (!bluetooth.isConnected) {
@@ -61,8 +54,8 @@ export default function EnhancedWorkoutPage() {
     setCurrentView('builder');
   };
 
-  const handleWorkoutSaved = async (workout: WorkoutPlan) => {
-    await loadWorkouts();
+  const handleWorkoutSaved = async () => {
+    loadWorkouts();
     setCurrentView('main');
     setEditingWorkout(null);
   };
@@ -76,7 +69,7 @@ export default function EnhancedWorkoutPage() {
     if (confirm('Are you sure you want to delete this workout?')) {
       try {
         await storageManager.deleteWorkout(workoutId);
-        await loadWorkouts();
+        loadWorkouts();
       } catch (error) {
         console.error('Failed to delete workout:', error);
         alert('Failed to delete workout');

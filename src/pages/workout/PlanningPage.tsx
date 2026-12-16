@@ -6,37 +6,42 @@ import WorkoutPlanBuilder from '@/components/workout/WorkoutPlanBuilder';
 
 type PlanningView = 'main' | 'templates' | 'builder' | 'myWorkouts';
 
+function copyTemplate(template: WorkoutPlan): WorkoutPlan {
+  const now = Date.now();
+  return {
+    ...template,
+    id: `workout_${now}`,
+    name: `${template.name} (Copy)`,
+    isTemplate: false,
+    createdAt: now,
+    modifiedAt: now
+  };
+}
+
 export default function PlanningPage() {
   const [currentView, setCurrentView] = useState<PlanningView>('main');
   const [workoutPlans, setWorkoutPlans] = useState<WorkoutPlan[]>([]);
-  const [templates, setTemplates] = useState<WorkoutPlan[]>([]);
+  const [templates] = useState<WorkoutPlan[]>(createWorkoutTemplates);
   const [editingWorkout, setEditingWorkout] = useState<WorkoutPlan | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   const [importStatus, setImportStatus] = useState<string>('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Bump to (re)load the user's workouts from storage
+  const [workoutsVersion, setWorkoutsVersion] = useState(0);
+  const loadWorkouts = () => setWorkoutsVersion(v => v + 1);
+
   useEffect(() => {
-    loadWorkouts();
-    loadTemplates();
-  }, []);
-
-  const loadWorkouts = async () => {
-    try {
-      const userWorkouts = await storageManager.getWorkouts({ isTemplate: false });
-      setWorkoutPlans(userWorkouts);
-    } catch (error) {
-      console.error('Failed to load workouts:', error);
-    }
-  };
-
-  const loadTemplates = async () => {
-    try {
-      const workoutTemplates = createWorkoutTemplates();
-      setTemplates(workoutTemplates);
-    } catch (error) {
-      console.error('Failed to load templates:', error);
-    }
-  };
+    let cancelled = false;
+    storageManager.getWorkouts({ isTemplate: false })
+      .then(userWorkouts => {
+        if (!cancelled) setWorkoutPlans(userWorkouts);
+      })
+      .catch(error => console.error('Failed to load workouts:', error));
+    return () => {
+      cancelled = true;
+    };
+  }, [workoutsVersion]);
 
   const handleCreateWorkout = () => {
     setEditingWorkout(null);
@@ -48,8 +53,8 @@ export default function PlanningPage() {
     setCurrentView('builder');
   };
 
-  const handleWorkoutSaved = async (workout: WorkoutPlan) => {
-    await loadWorkouts();
+  const handleWorkoutSaved = async () => {
+    loadWorkouts();
     setCurrentView('main');
     setEditingWorkout(null);
   };
@@ -58,7 +63,7 @@ export default function PlanningPage() {
     if (confirm('Are you sure you want to delete this workout?')) {
       try {
         await storageManager.deleteWorkout(workoutId);
-        await loadWorkouts();
+        loadWorkouts();
       } catch (error) {
         console.error('Failed to delete workout:', error);
         alert('Failed to delete workout');
@@ -67,18 +72,11 @@ export default function PlanningPage() {
   };
 
   const handleCopyTemplate = async (template: WorkoutPlan) => {
-    const newWorkout: WorkoutPlan = {
-      ...template,
-      id: `workout_${Date.now()}`,
-      name: `${template.name} (Copy)`,
-      isTemplate: false,
-      createdAt: Date.now(),
-      modifiedAt: Date.now()
-    };
+    const newWorkout = copyTemplate(template);
 
     try {
       await storageManager.saveWorkout(newWorkout);
-      await loadWorkouts();
+      loadWorkouts();
       alert('Template copied to My Workouts!');
     } catch (error) {
       console.error('Failed to copy template:', error);
@@ -169,7 +167,7 @@ export default function PlanningPage() {
           const newWorkout: WorkoutPlan = {
             ...workout,
             id: `workout_${Date.now()}_${imported}`,
-            name: workout.name.endsWith('(Imported)') ? workout.name : `${workout.name} (Imported)`,
+            name: workout.name,
             isTemplate: false,
             createdAt: Date.now(),
             modifiedAt: Date.now()
@@ -182,7 +180,7 @@ export default function PlanningPage() {
         }
       }
 
-      await loadWorkouts();
+      loadWorkouts();
 
       if (imported > 0) {
         setImportStatus(`Successfully imported ${imported} workouts!`);
@@ -463,7 +461,6 @@ export default function PlanningPage() {
             <ul className="text-xs text-blue-700 mt-2 space-y-1">
               <li>• Export creates a JSON file with all your custom workouts</li>
               <li>• Import adds workouts to your collection (doesn't replace existing ones)</li>
-              <li>• Imported workouts are marked with "(Imported)" suffix</li>
             </ul>
           </div>
         </div>

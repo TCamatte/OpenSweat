@@ -14,7 +14,7 @@ export default function WorkoutPlanBuilder({
   onSave,
   onCancel
 }: WorkoutPlanBuilderProps) {
-  const [formData, setFormData] = useState<Partial<WorkoutPlan>>({
+  const [formData, setFormData] = useState<Partial<WorkoutPlan>>(() => ({
     id: plan?.id || `workout_${Date.now()}`,
     name: plan?.name || '',
     description: plan?.description || '',
@@ -26,7 +26,7 @@ export default function WorkoutPlanBuilder({
     totalDuration: plan?.totalDuration || 0,
     createdAt: plan?.createdAt || Date.now(),
     modifiedAt: Date.now()
-  });
+  }));
 
   const [editingStep, setEditingStep] = useState<WorkoutStep | null>(null);
   const [editingStepIndex, setEditingStepIndex] = useState<number>(-1);
@@ -39,7 +39,7 @@ export default function WorkoutPlanBuilder({
     { value: 'rower', label: 'Rowing Machine', icon: '🚣' }
   ];
 
-  const difficultyLevels = [
+  const difficultyLevels: { value: WorkoutPlan['difficulty']; label: string; color: string }[] = [
     { value: 1, label: 'Beginner', color: 'bg-green-100 text-green-800' },
     { value: 2, label: 'Easy', color: 'bg-blue-100 text-blue-800' },
     { value: 3, label: 'Moderate', color: 'bg-yellow-100 text-yellow-800' },
@@ -246,7 +246,7 @@ export default function WorkoutPlanBuilder({
               {difficultyLevels.map((level) => (
                 <button
                   key={level.value}
-                  onClick={() => setFormData({ ...formData, difficulty: level.value as any })}
+                  onClick={() => setFormData({ ...formData, difficulty: level.value })}
                   className={`px-3 py-2 rounded-lg text-sm font-medium transition-all ${
                     formData.difficulty === level.value
                       ? level.color

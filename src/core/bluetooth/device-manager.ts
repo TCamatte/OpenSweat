@@ -1,12 +1,13 @@
 import { FTMSService } from './ftms-service';
 import { FTMSData, EquipmentProfile, EquipmentType } from '@/types';
 import { storageManager } from '@/core/storage/local-storage-manager';
+import { bleLog } from './ble-logger';
 
 export class DeviceManager {
   private ftmsService: FTMSService;
   private currentEquipment: EquipmentProfile | null = null;
-  private onDataCallback: ((data: FTMSData) => void) | null = null;
-  private onConnectionChangeCallback: ((connected: boolean) => void) | null = null;
+  private dataListeners = new Set<(data: FTMSData) => void>();
+  private connectionListeners = new Set<(connected: boolean) => void>();
 
   constructor() {
     this.ftmsService = new FTMSService();
@@ -15,57 +16,71 @@ export class DeviceManager {
 
   private setupEventHandlers(): void {
     this.ftmsService.onData((data: FTMSData) => {
-      if (this.onDataCallback) {
-        this.onDataCallback(data);
-      }
+      this.dataListeners.forEach(listener => {
+        try {
+          listener(data);
+        } catch (error) {
+          console.error('Data listener threw:', error);
+        }
+      });
     });
 
     this.ftmsService.onDisconnect(() => {
-      console.log('Device disconnected');
+      bleLog.warn('Device disconnected (DeviceManager)');
       this.currentEquipment = null;
-      if (this.onConnectionChangeCallback) {
-        this.onConnectionChangeCallback(false);
+      this.notifyConnectionChange(false);
+    });
+  }
+
+  private notifyConnectionChange(connected: boolean): void {
+    this.connectionListeners.forEach(listener => {
+      try {
+        listener(connected);
+      } catch (error) {
+        console.error('Connection listener threw:', error);
       }
     });
   }
 
-  async connectToEquipment(equipmentType: EquipmentType): Promise<EquipmentProfile> {
-    try {
-      const device = await this.ftmsService.connect(equipmentType);
+  private buildProfile(id: string, name: string | undefined, equipmentType: EquipmentType): EquipmentProfile {
+    return {
+      id,
+      name: name || 'Unknown Device',
+      type: equipmentType,
+      bluetoothId: id,
+      characteristics: {
+        serviceUUID: '1826',
+        dataCharacteristic: equipmentType === 'bike' ? '2AD2' : '2ACD',
+        controlCharacteristic: '2AD9'
+      },
+      capabilities: {
+        canControlResistance: equipmentType === 'bike',
+        canControlSpeed: equipmentType === 'treadmill',
+        hasHeartRateMonitor: true
+      },
+      createdAt: Date.now(),
+      lastConnected: Date.now()
+    };
+  }
 
-      // Create equipment profile
-      const equipmentProfile: EquipmentProfile = {
-        id: device.id,
-        name: device.name || 'Unknown Device',
-        type: equipmentType,
-        bluetoothId: device.id,
-        characteristics: {
-          serviceUUID: '1826',
-          dataCharacteristic: equipmentType === 'bike' ? '2AD2' : '2ACD',
-          controlCharacteristic: '2AD9'
-        },
-        capabilities: {
-          canControlResistance: equipmentType === 'bike',
-          canControlSpeed: equipmentType === 'treadmill',
-          hasHeartRateMonitor: true
-        },
-        createdAt: Date.now(),
-        lastConnected: Date.now()
-      };
+  async connectToEquipment(
+    equipmentType: EquipmentType,
+    onStatus?: (status: string) => void
+  ): Promise<EquipmentProfile> {
+    try {
+      const device = await this.ftmsService.connect(equipmentType, onStatus);
+      const equipmentProfile = this.buildProfile(device.id, device.name, equipmentType);
 
       // Save equipment profile
       await storageManager.saveEquipment(equipmentProfile);
       this.currentEquipment = equipmentProfile;
+      this.notifyConnectionChange(true);
 
-      if (this.onConnectionChangeCallback) {
-        this.onConnectionChangeCallback(true);
-      }
-
-      console.log('Connected to equipment:', equipmentProfile.name);
+      bleLog.info(`Connected to equipment: ${equipmentProfile.name}`);
       return equipmentProfile;
 
     } catch (error) {
-      console.error('Failed to connect to equipment:', error);
+      bleLog.error('Failed to connect to equipment:', error);
       throw error;
     }
   }
@@ -75,9 +90,7 @@ export class DeviceManager {
       await this.ftmsService.disconnect();
       this.currentEquipment = null;
 
-      if (this.onConnectionChangeCallback) {
-        this.onConnectionChangeCallback(false);
-      }
+      this.notifyConnectionChange(false);
 
       console.log('Disconnected from equipment');
     } catch (error) {
@@ -134,13 +147,19 @@ export class DeviceManager {
     return this.ftmsService.resetWorkout();
   }
 
-  // Event handlers
-  onData(callback: (data: FTMSData) => void): void {
-    this.onDataCallback = callback;
+  // Event handlers: several listeners can subscribe; each call returns its unsubscribe function
+  onData(callback: (data: FTMSData) => void): () => void {
+    this.dataListeners.add(callback);
+    return () => {
+      this.dataListeners.delete(callback);
+    };
   }
 
-  onConnectionChange(callback: (connected: boolean) => void): void {
-    this.onConnectionChangeCallback = callback;
+  onConnectionChange(callback: (connected: boolean) => void): () => void {
+    this.connectionListeners.add(callback);
+    return () => {
+      this.connectionListeners.delete(callback);
+    };
   }
 
   // Equipment management
@@ -167,35 +186,49 @@ export class DeviceManager {
     }
   }
 
+  /**
+   * Reconnects to the last used equipment without showing the device picker.
+   * requestDevice() needs a user gesture so it can't be used on app start; instead this goes
+   * through navigator.bluetooth.getDevices() (devices the user already granted). If that API is
+   * unavailable or the device isn't granted, it returns false and the user connects manually.
+   */
   async attemptAutoReconnect(): Promise<boolean> {
     try {
-      console.log('Attempting auto-reconnect to last connected equipment...');
-      const lastEquipment = await this.getLastConnectedEquipment();
+      if (this.ftmsService.isConnected()) {
+        bleLog.info('Auto-reconnect: already connected, skipping');
+        return true;
+      }
 
+      const lastEquipment = await this.getLastConnectedEquipment();
       if (!lastEquipment) {
-        console.log('No previously connected equipment found');
+        bleLog.info('Auto-reconnect: no previously connected equipment found');
         return false;
       }
 
-      console.log(`Attempting to reconnect to ${lastEquipment.name} (${lastEquipment.type})`);
+      bleLog.info(`Auto-reconnect: trying ${lastEquipment.name} (${lastEquipment.type}, id=${lastEquipment.bluetoothId ?? lastEquipment.id})`);
 
-      // Try to reconnect using the stored equipment type
-      const reconnectedEquipment = await this.connectToEquipment(lastEquipment.type);
-
-      // Update the lastConnected timestamp for the reconnected equipment
-      await this.updateLastConnected(reconnectedEquipment.id);
-
-      // Check if we connected to the same device (by ID)
-      if (reconnectedEquipment.id === lastEquipment.id) {
-        console.log(`Successfully reconnected to ${lastEquipment.name}`);
-        return true;
-      } else {
-        console.log(`Connected to a different device: ${reconnectedEquipment.name}`);
-        return true; // Still a successful connection, just not the same device
+      const device = await this.ftmsService.reconnectKnownDevice(
+        lastEquipment.bluetoothId ?? lastEquipment.id,
+        lastEquipment.type
+      );
+      if (!device) {
+        bleLog.info('Auto-reconnect: device not reachable without the picker, manual connection needed');
+        return false;
       }
 
+      const equipmentProfile: EquipmentProfile = {
+        ...lastEquipment,
+        name: device.name || lastEquipment.name,
+        lastConnected: Date.now()
+      };
+      await storageManager.saveEquipment(equipmentProfile);
+      this.currentEquipment = equipmentProfile;
+      this.notifyConnectionChange(true);
+
+      bleLog.info(`Auto-reconnect: reconnected to ${equipmentProfile.name}`);
+      return true;
     } catch (error) {
-      console.log('Auto-reconnect failed:', error);
+      bleLog.warn('Auto-reconnect failed:', error);
       return false;
     }
   }

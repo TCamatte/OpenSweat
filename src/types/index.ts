@@ -149,7 +149,7 @@ export interface ExportData {
   equipment: EquipmentProfile[];
   settings?: AppSettings;
   personalRecords: PersonalRecord[];
-  analytics?: any;
+  analytics?: Record<string, unknown>;
   exportInfo?: {
     exportedAt: string;
     timeRange: string;

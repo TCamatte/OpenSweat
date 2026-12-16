@@ -3,7 +3,6 @@ import {
   WorkoutPlan,
   WorkoutSession,
   EquipmentProfile,
-  PerformanceMetric,
   PersonalRecord,
   AppSettings,
   ExportData,
@@ -124,11 +123,20 @@ export class LocalStorageManager {
   // Settings management
   async getSettings(): Promise<AppSettings> {
     const settings = await db.settings.get('default');
-    return settings || this.getDefaultSettings();
+    const defaults = this.getDefaultSettings();
+    if (!settings) return defaults;
+    // Fill in sections added after the settings were first saved (e.g. `bluetooth`)
+    return {
+      units: { ...defaults.units, ...settings.units },
+      display: { ...defaults.display, ...settings.display },
+      notifications: { ...defaults.notifications, ...settings.notifications },
+      bluetooth: { ...defaults.bluetooth, ...settings.bluetooth },
+      privacy: { ...defaults.privacy, ...settings.privacy }
+    };
   }
 
   async saveSettings(settings: AppSettings): Promise<void> {
-    await db.settings.put({ ...settings, id: 'default' } as any);
+    await db.settings.put({ ...settings, id: 'default' });
   }
 
   private getDefaultSettings(): AppSettings {
@@ -148,6 +156,9 @@ export class LocalStorageManager {
         workoutReminders: true,
         achievements: true,
         deviceConnection: true
+      },
+      bluetooth: {
+        autoReconnect: true
       },
       privacy: {
         storeHeartRate: true,
@@ -299,7 +310,7 @@ export class LocalStorageManager {
 
     const metrics: Record<string, number[]> = {};
 
-    // Collect all metric values
+    // Collect all metric values, only including non-zero values for power calculations
     dataPoints.forEach(point => {
       Object.entries(point.metrics).forEach(([key, value]) => {
         if (!metrics[key]) metrics[key] = [];
@@ -312,8 +323,13 @@ export class LocalStorageManager {
     const maxMetrics: Record<string, number> = {};
 
     Object.entries(metrics).forEach(([key, values]) => {
-      avgMetrics[key] = values.reduce((sum, val) => sum + val, 0) / values.length;
-      maxMetrics[key] = Math.max(...values);
+      if (values.length > 0) {
+        avgMetrics[key] = values.reduce((sum, val) => sum + val, 0) / values.length;
+        maxMetrics[key] = Math.max(...values);
+      } else {
+        avgMetrics[key] = 0;
+        maxMetrics[key] = 0;
+      }
     });
 
     // Estimate calories (simplified calculation)
@@ -365,7 +381,8 @@ export class LocalStorageManager {
 
   async clearWorkoutPlans(): Promise<void> {
     await db.transaction('rw', db.workouts, async () => {
-      await db.workouts.where('isTemplate').equals(false).delete();
+      // Booleans aren't valid IndexedDB keys, so isTemplate can't be queried via the index
+      await db.workouts.filter(w => !w.isTemplate).delete();
     });
   }
 

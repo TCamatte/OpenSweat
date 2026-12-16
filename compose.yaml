@@ -1,0 +1,8 @@
+services:
+  opensweat:
+    build: .
+    image: ghcr.io/tcamatte/opensweat:latest
+    container_name: opensweat
+    ports:
+      - "8080:8080"
+    restart: unless-stopped

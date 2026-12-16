@@ -12,42 +12,49 @@ export default function PerformanceInsights() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let cancelled = false;
+
+    const loadInsights = async () => {
+      try {
+        setLoading(true);
+
+        const days = parseInt(timeRange);
+        const endDate = new Date();
+        const startDate = new Date(endDate.getTime() - (days * 24 * 60 * 60 * 1000));
+
+        const [
+          overallStats,
+          trend,
+          weekly,
+          zones,
+          load
+        ] = await Promise.all([
+          performanceAnalytics.getOverallStats({ start: startDate, end: endDate }),
+          performanceAnalytics.getPowerTrend(days),
+          performanceAnalytics.getWeeklyProgress(Math.ceil(days / 7)),
+          performanceAnalytics.getPowerZones(),
+          performanceAnalytics.getTrainingLoad()
+        ]);
+
+        if (cancelled) return;
+
+        setStats(overallStats);
+        setPowerTrend(trend);
+        setWeeklyProgress(weekly);
+        setPowerZones(zones);
+        setTrainingLoad(load);
+      } catch (error) {
+        console.error('Failed to load performance insights:', error);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
     loadInsights();
+    return () => {
+      cancelled = true;
+    };
   }, [timeRange]);
-
-  const loadInsights = async () => {
-    try {
-      setLoading(true);
-
-      const days = parseInt(timeRange);
-      const endDate = new Date();
-      const startDate = new Date(endDate.getTime() - (days * 24 * 60 * 60 * 1000));
-
-      const [
-        overallStats,
-        trend,
-        weekly,
-        zones,
-        load
-      ] = await Promise.all([
-        performanceAnalytics.getOverallStats({ start: startDate, end: endDate }),
-        performanceAnalytics.getPowerTrend(days),
-        performanceAnalytics.getWeeklyProgress(Math.ceil(days / 7)),
-        performanceAnalytics.getPowerZones(),
-        performanceAnalytics.getTrainingLoad()
-      ]);
-
-      setStats(overallStats);
-      setPowerTrend(trend);
-      setWeeklyProgress(weekly);
-      setPowerZones(zones);
-      setTrainingLoad(load);
-    } catch (error) {
-      console.error('Failed to load performance insights:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const formatDuration = (ms: number): string => {
     const hours = Math.floor(ms / 3600000);
@@ -128,7 +135,7 @@ export default function PerformanceInsights() {
           <h2 className="text-xl font-bold text-gray-900">Performance Insights</h2>
           <select
             value={timeRange}
-            onChange={(e) => setTimeRange(e.target.value as any)}
+            onChange={(e) => setTimeRange(e.target.value as '30' | '90' | '365')}
             className="p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
           >
             <option value="30">Last 30 Days</option>

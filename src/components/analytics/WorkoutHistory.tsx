@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { WorkoutSession } from '@/types';
 import { storageManager } from '@/core/storage/local-storage-manager';
 import PerformanceChart from './PerformanceChart';
@@ -10,9 +10,60 @@ interface HistoryFilters {
   sortOrder: 'asc' | 'desc';
 }
 
+function filterSessions(sessions: WorkoutSession[], filters: HistoryFilters, now: Date): WorkoutSession[] {
+  let filtered = [...sessions];
+
+  // Time range filter
+  let cutoffDate: Date;
+
+  switch (filters.timeRange) {
+    case 'week':
+      cutoffDate = new Date(now.getTime() - (7 * 24 * 60 * 60 * 1000));
+      break;
+    case 'month':
+      cutoffDate = new Date(now.getTime() - (30 * 24 * 60 * 60 * 1000));
+      break;
+    case 'year':
+      cutoffDate = new Date(now.getTime() - (365 * 24 * 60 * 60 * 1000));
+      break;
+    default:
+      cutoffDate = new Date(0);
+  }
+
+  filtered = filtered.filter(session => new Date(session.startTime) >= cutoffDate);
+
+  // Workout type filter
+  if (filters.workoutType) {
+    filtered = filtered.filter(session => session.workoutName?.includes(filters.workoutType!));
+  }
+
+  // Sort
+  filtered.sort((a, b) => {
+    let aValue: number;
+    let bValue: number;
+
+    switch (filters.sortBy) {
+      case 'duration':
+        aValue = a.summary?.totalDuration || 0;
+        bValue = b.summary?.totalDuration || 0;
+        break;
+      case 'calories':
+        aValue = a.summary?.estimatedCalories || 0;
+        bValue = b.summary?.estimatedCalories || 0;
+        break;
+      default:
+        aValue = new Date(a.startTime).getTime();
+        bValue = new Date(b.startTime).getTime();
+    }
+
+    return filters.sortOrder === 'asc' ? aValue - bValue : bValue - aValue;
+  });
+
+  return filtered;
+}
+
 export default function WorkoutHistory() {
   const [sessions, setSessions] = useState<WorkoutSession[]>([]);
-  const [filteredSessions, setFilteredSessions] = useState<WorkoutSession[]>([]);
   const [filters, setFilters] = useState<HistoryFilters>({
     timeRange: 'month',
     sortBy: 'date',
@@ -20,78 +71,33 @@ export default function WorkoutHistory() {
   });
   const [selectedSession, setSelectedSession] = useState<WorkoutSession | null>(null);
   const [loading, setLoading] = useState(true);
+  // Reference time for the time-range filter, captured when sessions are loaded
+  const [loadedAt, setLoadedAt] = useState(() => new Date());
 
   useEffect(() => {
-    loadSessions();
+    let cancelled = false;
+    (async () => {
+      try {
+        const allSessions = await storageManager.getSessions();
+        if (cancelled) return;
+        setSessions(allSessions);
+        setLoadedAt(new Date());
+      } catch (error) {
+        console.error('Failed to load sessions:', error);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  useEffect(() => {
-    applyFilters();
-  }, [sessions, filters]);
+  const filteredSessions = useMemo(
+    () => filterSessions(sessions, filters, loadedAt),
+    [sessions, filters, loadedAt]
+  );
 
-  const loadSessions = async () => {
-    try {
-      const allSessions = await storageManager.getSessions();
-      setSessions(allSessions);
-    } catch (error) {
-      console.error('Failed to load sessions:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const applyFilters = () => {
-    let filtered = [...sessions];
-
-    // Time range filter
-    const now = new Date();
-    let cutoffDate: Date;
-
-    switch (filters.timeRange) {
-      case 'week':
-        cutoffDate = new Date(now.getTime() - (7 * 24 * 60 * 60 * 1000));
-        break;
-      case 'month':
-        cutoffDate = new Date(now.getTime() - (30 * 24 * 60 * 60 * 1000));
-        break;
-      case 'year':
-        cutoffDate = new Date(now.getTime() - (365 * 24 * 60 * 60 * 1000));
-        break;
-      default:
-        cutoffDate = new Date(0);
-    }
-
-    filtered = filtered.filter(session => new Date(session.startTime) >= cutoffDate);
-
-    // Workout type filter
-    if (filters.workoutType) {
-      filtered = filtered.filter(session => session.workoutName?.includes(filters.workoutType!));
-    }
-
-    // Sort
-    filtered.sort((a, b) => {
-      let aValue: number;
-      let bValue: number;
-
-      switch (filters.sortBy) {
-        case 'duration':
-          aValue = a.summary?.totalDuration || 0;
-          bValue = b.summary?.totalDuration || 0;
-          break;
-        case 'calories':
-          aValue = a.summary?.estimatedCalories || 0;
-          bValue = b.summary?.estimatedCalories || 0;
-          break;
-        default:
-          aValue = new Date(a.startTime).getTime();
-          bValue = new Date(b.startTime).getTime();
-      }
-
-      return filters.sortOrder === 'asc' ? aValue - bValue : bValue - aValue;
-    });
-
-    setFilteredSessions(filtered);
-  };
 
   const formatDuration = (ms: number): string => {
     const minutes = Math.floor(ms / 60000);
@@ -243,7 +249,7 @@ export default function WorkoutHistory() {
             </label>
             <select
               value={filters.timeRange}
-              onChange={(e) => setFilters({ ...filters, timeRange: e.target.value as any })}
+              onChange={(e) => setFilters({ ...filters, timeRange: e.target.value as HistoryFilters['timeRange'] })}
               className="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
             >
               <option value="week">Last Week</option>
@@ -276,7 +282,7 @@ export default function WorkoutHistory() {
             </label>
             <select
               value={filters.sortBy}
-              onChange={(e) => setFilters({ ...filters, sortBy: e.target.value as any })}
+              onChange={(e) => setFilters({ ...filters, sortBy: e.target.value as HistoryFilters['sortBy'] })}
               className="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
             >
               <option value="date">Date</option>
@@ -291,7 +297,7 @@ export default function WorkoutHistory() {
             </label>
             <select
               value={filters.sortOrder}
-              onChange={(e) => setFilters({ ...filters, sortOrder: e.target.value as any })}
+              onChange={(e) => setFilters({ ...filters, sortOrder: e.target.value as HistoryFilters['sortOrder'] })}
               className="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
             >
               <option value="desc">Newest First</option>

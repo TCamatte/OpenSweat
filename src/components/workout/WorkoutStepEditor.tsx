@@ -14,7 +14,7 @@ export default function WorkoutStepEditor({
   onCancel,
   stepNumber
 }: WorkoutStepEditorProps) {
-  const [formData, setFormData] = useState<Partial<WorkoutStep>>({
+  const [formData, setFormData] = useState<Partial<WorkoutStep>>(() => ({
     id: step?.id || `step_${Date.now()}`,
     duration: step?.duration || 60, // 5 minutes default
     type: step?.type || 'steady',
@@ -25,7 +25,7 @@ export default function WorkoutStepEditor({
       heartRate: step?.targetMetrics?.heartRate || 100,
       ...step?.targetMetrics
     }
-  });
+  }));
 
   const stepTypes: { value: WorkoutStepType; label: string; color: string; icon: string }[] = [
     { value: 'warmup', label: 'Warm Up', color: 'bg-green-100 text-green-800', icon: '🔥' },

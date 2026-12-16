@@ -14,6 +14,31 @@ interface PerformanceChartProps {
   showTrend?: boolean;
 }
 
+function formatXAxisLabel(value: string | number): string {
+  if (typeof value === 'string') {
+    // Assume it's a date string
+    const date = new Date(value);
+    return `${date.getMonth() + 1}/${date.getDate()}`;
+  }
+  return value.toString();
+}
+
+function calculateTrendLine(values: number[]): { start: number; end: number } {
+  const n = values.length;
+  const sumX = (n * (n - 1)) / 2;
+  const sumY = values.reduce((sum, val) => sum + val, 0);
+  const sumXY = values.reduce((sum, val, index) => sum + (val * index), 0);
+  const sumXX = (n * (n - 1) * (2 * n - 1)) / 6;
+
+  const slope = (n * sumXY - sumX * sumY) / (n * sumXX - sumX * sumX);
+  const intercept = (sumY - slope * sumX) / n;
+
+  return {
+    start: intercept,
+    end: intercept + slope * (n - 1)
+  };
+}
+
 export default function PerformanceChart({
   data,
   title,
@@ -180,31 +205,6 @@ export default function PerformanceChart({
     ctx.restore();
 
   }, [data, height, color, yAxisLabel, showTrend]);
-
-  const formatXAxisLabel = (value: string | number): string => {
-    if (typeof value === 'string') {
-      // Assume it's a date string
-      const date = new Date(value);
-      return `${date.getMonth() + 1}/${date.getDate()}`;
-    }
-    return value.toString();
-  };
-
-  const calculateTrendLine = (values: number[]): { start: number; end: number } => {
-    const n = values.length;
-    const sumX = (n * (n - 1)) / 2;
-    const sumY = values.reduce((sum, val) => sum + val, 0);
-    const sumXY = values.reduce((sum, val, index) => sum + (val * index), 0);
-    const sumXX = (n * (n - 1) * (2 * n - 1)) / 6;
-
-    const slope = (n * sumXY - sumX * sumY) / (n * sumXX - sumX * sumX);
-    const intercept = (sumY - slope * sumX) / n;
-
-    return {
-      start: intercept,
-      end: intercept + slope * (n - 1)
-    };
-  };
 
   const isEmpty = data.length === 0 || data.every(d => d.y <= 0);
 

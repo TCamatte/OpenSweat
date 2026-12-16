@@ -2,11 +2,26 @@ import { useState } from 'react';
 import { useAppStore, useEquipmentStore } from '@/core/storage/app-store';
 import { deviceManager } from '@/core/bluetooth/device-manager';
 import { EquipmentType } from '@/types';
+import { bleLog } from '@/core/bluetooth/ble-logger';
 
 export default function ConnectPage() {
   const { bluetooth, connectedEquipment, setBluetoothState, setConnectedEquipment } = useAppStore();
   const { isScanning, connectionError, setScanning, setConnectionError } = useEquipmentStore();
   const [selectedDeviceType, setSelectedDeviceType] = useState<EquipmentType>('bike');
+  const [connectStatus, setConnectStatus] = useState<string>('');
+  const [logCopied, setLogCopied] = useState(false);
+
+  const handleCopyLog = async () => {
+    const text = bleLog.dump() || '(log is empty)';
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // Clipboard API unavailable: fall back to a prompt the user can copy from
+      window.prompt('Copy the BLE log:', text);
+    }
+    setLogCopied(true);
+    setTimeout(() => setLogCopied(false), 2000);
+  };
 
   const handleConnect = async () => {
     if (!('bluetooth' in navigator)) {
@@ -16,9 +31,10 @@ export default function ConnectPage() {
 
     setScanning(true);
     setConnectionError(undefined);
+    setConnectStatus('Waiting for device selection...');
 
     try {
-      const equipmentProfile = await deviceManager.connectToEquipment(selectedDeviceType);
+      const equipmentProfile = await deviceManager.connectToEquipment(selectedDeviceType, setConnectStatus);
 
       // Update app state
       setConnectedEquipment(equipmentProfile);
@@ -36,6 +52,7 @@ export default function ConnectPage() {
       setConnectionError(error instanceof Error ? error.message : 'Connection failed');
     } finally {
       setScanning(false);
+      setConnectStatus('');
     }
   };
 
@@ -153,7 +170,7 @@ export default function ConnectPage() {
               {isScanning ? (
                 <div className="flex items-center justify-center space-x-2">
                   <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                  <span>Scanning for devices...</span>
+                  <span>{connectStatus || 'Scanning for devices...'}</span>
                 </div>
               ) : (
                 `Connect ${selectedDeviceType.charAt(0).toUpperCase() + selectedDeviceType.slice(1)}`
@@ -198,6 +215,22 @@ export default function ConnectPage() {
             <span>Tap "Connect" and select your device</span>
           </li>
         </ol>
+      </div>
+
+      {/* Bluetooth debug log */}
+      <div className="flex space-x-3">
+        <button
+          onClick={handleCopyLog}
+          className="flex-1 bg-gray-100 text-gray-800 py-2 px-4 rounded-lg text-sm hover:bg-gray-200 transition-colors"
+        >
+          {logCopied ? 'Copied!' : 'Copy Bluetooth debug log'}
+        </button>
+        <button
+          onClick={() => bleLog.clear()}
+          className="bg-gray-100 text-gray-800 py-2 px-4 rounded-lg text-sm hover:bg-gray-200 transition-colors"
+        >
+          Clear log
+        </button>
       </div>
 
       {/* Supported Equipment */}

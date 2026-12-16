@@ -1,4 +1,4 @@
-import { WorkoutSession, PersonalRecord, PerformanceMetric } from '@/types';
+import { WorkoutSession, PersonalRecord } from '@/types';
 import { storageManager } from '@/core/storage/local-storage-manager';
 
 export interface PerformanceStats {

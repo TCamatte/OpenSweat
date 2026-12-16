@@ -8,24 +8,31 @@ export default function PersonalRecords() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let cancelled = false;
+
+    const loadRecords = async () => {
+      try {
+        const [allRecords, recent] = await Promise.all([
+          performanceAnalytics.getPersonalRecords(),
+          performanceAnalytics.getRecentAchievements(30)
+        ]);
+
+        if (cancelled) return;
+
+        setRecords(allRecords);
+        setRecentAchievements(recent);
+      } catch (error) {
+        console.error('Failed to load personal records:', error);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
     loadRecords();
+    return () => {
+      cancelled = true;
+    };
   }, []);
-
-  const loadRecords = async () => {
-    try {
-      const [allRecords, recent] = await Promise.all([
-        performanceAnalytics.getPersonalRecords(),
-        performanceAnalytics.getRecentAchievements(30)
-      ]);
-
-      setRecords(allRecords);
-      setRecentAchievements(recent);
-    } catch (error) {
-      console.error('Failed to load personal records:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
 
   const formatMetricValue = (metricType: string, value: number): string => {
     switch (metricType) {

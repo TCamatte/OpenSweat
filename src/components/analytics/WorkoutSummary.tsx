@@ -16,6 +16,16 @@ const SUMMARY_PERIODS: SummaryPeriod[] = [
   { label: 'This Year', value: 'year', days: 365 }
 ];
 
+async function getRecentSessions(days: number): Promise<WorkoutSession[]> {
+  const allSessions = await storageManager.getSessions();
+  const cutoffDate = new Date(Date.now() - (days * 24 * 60 * 60 * 1000));
+
+  return allSessions
+    .filter(session => new Date(session.startTime) >= cutoffDate)
+    .sort((a, b) => b.startTime - a.startTime)
+    .slice(0, 10); // Limit to 10 most recent
+}
+
 export default function WorkoutSummary() {
   const [selectedPeriod, setSelectedPeriod] = useState<SummaryPeriod>(SUMMARY_PERIODS[1]);
   const [stats, setStats] = useState<PerformanceStats | null>(null);
@@ -24,41 +34,38 @@ export default function WorkoutSummary() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    let cancelled = false;
+
+    const loadSummaryData = async () => {
+      try {
+        setLoading(true);
+
+        const endDate = new Date();
+        const startDate = new Date(endDate.getTime() - (selectedPeriod.days * 24 * 60 * 60 * 1000));
+
+        const [overallStats, sessions, weekly] = await Promise.all([
+          performanceAnalytics.getOverallStats({ start: startDate, end: endDate }),
+          getRecentSessions(selectedPeriod.days),
+          performanceAnalytics.getWeeklyProgress(4) // Last 4 weeks for comparison
+        ]);
+
+        if (cancelled) return;
+
+        setStats(overallStats);
+        setRecentSessions(sessions);
+        setWeeklyProgress(weekly);
+      } catch (error) {
+        console.error('Failed to load summary data:', error);
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+
     loadSummaryData();
+    return () => {
+      cancelled = true;
+    };
   }, [selectedPeriod]);
-
-  const loadSummaryData = async () => {
-    try {
-      setLoading(true);
-
-      const endDate = new Date();
-      const startDate = new Date(endDate.getTime() - (selectedPeriod.days * 24 * 60 * 60 * 1000));
-
-      const [overallStats, sessions, weekly] = await Promise.all([
-        performanceAnalytics.getOverallStats({ start: startDate, end: endDate }),
-        getRecentSessions(selectedPeriod.days),
-        performanceAnalytics.getWeeklyProgress(4) // Last 4 weeks for comparison
-      ]);
-
-      setStats(overallStats);
-      setRecentSessions(sessions);
-      setWeeklyProgress(weekly);
-    } catch (error) {
-      console.error('Failed to load summary data:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const getRecentSessions = async (days: number): Promise<WorkoutSession[]> => {
-    const allSessions = await storageManager.getSessions();
-    const cutoffDate = new Date(Date.now() - (days * 24 * 60 * 60 * 1000));
-
-    return allSessions
-      .filter(session => new Date(session.startTime) >= cutoffDate)
-      .sort((a, b) => b.startTime - a.startTime)
-      .slice(0, 10); // Limit to 10 most recent
-  };
 
   const formatDuration = (ms: number): string => {
     const hours = Math.floor(ms / 3600000);
@@ -134,7 +141,7 @@ export default function WorkoutSummary() {
     });
 
     // Check for current streak
-    let checkDate = new Date(today);
+    const checkDate = new Date(today);
     while (true) {
       const dateKey = checkDate.toDateString();
       if (sessionsByDate.has(dateKey)) {

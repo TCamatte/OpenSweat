@@ -2,11 +2,10 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
 import path from 'path'
-import mkcert from 'vite-plugin-mkcert'
 
 export default defineConfig({
   plugins: [
-    //mkcert(),
+    // For HTTPS in dev: import mkcert from 'vite-plugin-mkcert' and add mkcert() here
     react(),
     VitePWA({
       registerType: 'autoUpdate',

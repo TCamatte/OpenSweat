@@ -11,13 +11,10 @@ interface LiveMetricsProps {
 
 export default function LiveMetrics({ isActive = false, compact = false }: LiveMetricsProps) {
   const [liveData, setLiveData] = useState<FTMSData | null>(null);
-  const [isConnected, setIsConnected] = useState(false);
+  const [isConnected, setIsConnected] = useState(() => deviceManager.isConnected());
   const { updateMetrics, targetMetrics } = useWorkoutStore();
 
   useEffect(() => {
-    // Check initial connection status
-    setIsConnected(deviceManager.isConnected());
-
     // Set up data listener
     const unsubscribeData = deviceManager.onData((data: FTMSData) => {
       setLiveData(data);
@@ -46,9 +43,8 @@ export default function LiveMetrics({ isActive = false, compact = false }: LiveM
     });
 
     return () => {
-      // Note: These would be cleanup functions if implemented
-      // unsubscribeData();
-      // unsubscribeConnection();
+      unsubscribeData();
+      unsubscribeConnection();
     };
   }, [isActive, updateMetrics]);
 

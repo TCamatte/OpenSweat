@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react';
 import { WorkoutPlan, WorkoutStep } from '@/types';
 import { workoutEngine, WorkoutEngineState } from '@/core/workout/workout-engine';
-import { deviceManager } from '@/core/bluetooth/device-manager';
 import { useAppStore } from '@/core/storage/app-store';
 import LiveMetrics from '@/components/dashboard/LiveMetrics';
 import WorkoutAverages from '@/components/dashboard/WorkoutAverages';
@@ -22,9 +21,10 @@ export default function GuidedWorkout({
   const [stepProgress, setStepProgress] = useState(0);
   const [totalProgress, setTotalProgress] = useState(0);
   const [isStarted, setIsStarted] = useState(false);
-  const [countdown, setCountdown] = useState(0);
+  const [countdown] = useState(0);
   const [autoControl, setAutoControl] = useState(true);
   const [workoutStarted, setWorkoutStarted] = useState(false);
+  const [showStepSelector, setShowStepSelector] = useState(false);
 
   useEffect(() => {
     // Set up workout engine callbacks
@@ -43,7 +43,7 @@ export default function GuidedWorkout({
       onWorkoutResumed: () => {
         setEngineState(workoutEngine.getState());
       },
-      onProgress: ({ stepProgress: sp, totalProgress: tp }) => {
+      onProgress: ({ stepProgress: sp, totalProgress: tp }: { stepProgress: number; totalProgress: number }) => {
         setStepProgress(sp);
         setTotalProgress(tp);
       }
@@ -134,6 +134,16 @@ export default function GuidedWorkout({
     }
   };
 
+  const handleSkipToStep = async (stepIndex: number) => {
+    try {
+      await workoutEngine.skipToStep(stepIndex);
+      setEngineState(workoutEngine.getState());
+      setShowStepSelector(false);
+    } catch (error) {
+      console.error('Failed to skip to step:', error);
+    }
+  };
+
   const formatTime = (milliseconds: number): string => {
     const totalSeconds = Math.floor(milliseconds / 1000);
     const minutes = Math.floor(totalSeconds / 60);
@@ -174,6 +184,7 @@ export default function GuidedWorkout({
       </div>
     );
   }
+
 
   if (!isStarted) {
     return (
@@ -287,7 +298,6 @@ export default function GuidedWorkout({
   }
 
   const currentStep = engineState.currentStep;
-  const nextStep = engineState.nextStep;
 
   return (
     <div className="space-y-3">
@@ -356,6 +366,98 @@ export default function GuidedWorkout({
 
       {/* Workout Averages */}
       <WorkoutAverages />
+
+      {/* Step Navigation */}
+      <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-200">
+        <div className="text-sm font-medium text-gray-700 mb-3">Step Navigation</div>
+        <div className="grid grid-cols-2 gap-3">
+          <button
+            onClick={handlePreviousStep}
+            disabled={engineState.currentStepIndex === 0}
+            className="flex items-center justify-center space-x-2 py-2 px-4 bg-gray-100 text-gray-700 rounded-lg font-medium hover:bg-gray-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-gray-100"
+          >
+            <span>←</span>
+            <span>Previous Step</span>
+          </button>
+          <button
+            onClick={handleNextStep}
+            disabled={!engineState.workoutPlan || engineState.currentStepIndex >= engineState.workoutPlan.steps.length - 1}
+            className="flex items-center justify-center space-x-2 py-2 px-4 bg-blue-100 text-blue-700 rounded-lg font-medium hover:bg-blue-200 transition-colors disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-blue-100"
+          >
+            <span>Next Step</span>
+            <span>→</span>
+          </button>
+        </div>
+
+        {/* Step Indicator */}
+        <div className="mt-3 flex items-center justify-between">
+          <div className="text-center text-sm text-gray-600 flex-1">
+            Step {engineState.currentStepIndex + 1} of {engineState.workoutPlan?.steps.length || 0}
+          </div>
+          <button
+            onClick={() => setShowStepSelector(!showStepSelector)}
+            className="text-xs text-blue-600 hover:text-blue-800 underline"
+          >
+            {showStepSelector ? 'Hide Steps' : 'Show All Steps'}
+          </button>
+        </div>
+      </div>
+
+      {/* Step Selector Modal */}
+      {showStepSelector && (
+        <div className="bg-white rounded-xl p-4 shadow-sm border border-gray-200">
+          <div className="text-sm font-medium text-gray-700 mb-3">Jump to Step</div>
+          <div className="space-y-2 max-h-64 overflow-y-auto">
+            {engineState.workoutPlan?.steps.map((step, index) => (
+              <button
+                key={step.id}
+                onClick={() => handleSkipToStep(index)}
+                className={`w-full text-left p-3 rounded-lg border transition-colors ${
+                  index === engineState.currentStepIndex
+                    ? 'border-blue-500 bg-blue-50'
+                    : 'border-gray-200 hover:bg-gray-50'
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center space-x-3">
+                    <span className="text-lg">{getStepTypeIcon(step.type)}</span>
+                    <div>
+                      <div className="flex items-center space-x-2">
+                        <span className="text-sm font-medium text-gray-500">#{index + 1}</span>
+                        <span className={`px-2 py-1 text-xs rounded-full ${getStepTypeColor(step.type)}`}>
+                          {step.type}
+                        </span>
+                        {index === engineState.currentStepIndex && (
+                          <span className="px-2 py-1 text-xs rounded-full bg-blue-100 text-blue-800">
+                            Current
+                          </span>
+                        )}
+                      </div>
+                      <div className="font-medium text-gray-900 text-sm">
+                        {step.name || `Step ${index + 1}`}
+                      </div>
+                      <div className="text-xs text-gray-600">
+                        {formatTime(step.duration * 1000)} • {step.targetMetrics.resistance || 0}% resistance
+                      </div>
+                    </div>
+                  </div>
+                  {index < engineState.currentStepIndex && (
+                    <span className="text-green-600 text-sm">✓</span>
+                  )}
+                </div>
+              </button>
+            ))}
+          </div>
+          <div className="mt-3 pt-3 border-t border-gray-200">
+            <button
+              onClick={() => setShowStepSelector(false)}
+              className="w-full py-2 px-4 text-sm text-gray-600 hover:text-gray-800 transition-colors"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Workout Controls */}
       <div className="bg-white rounded-xl p-6 shadow-sm border border-gray-200">

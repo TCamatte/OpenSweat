@@ -3,7 +3,8 @@ import {
   MetricDataPoint,
   WorkoutPlan,
   EquipmentProfile,
-  SessionSummary
+  SessionSummary,
+  FTMSData
 } from '@/types';
 import { storageManager } from '@/core/storage/local-storage-manager';
 import { deviceManager } from '@/core/bluetooth/device-manager';
@@ -12,6 +13,7 @@ export class SessionRecorder {
   private currentSession: WorkoutSession | null = null;
   private isRecording = false;
   private recordingInterval: number | null = null;
+  private unsubscribeDeviceData: (() => void) | null = null;
   private startTime: number = 0;
 
   async startSession(
@@ -120,8 +122,9 @@ export class SessionRecorder {
       this.recordDataPoint();
     }, 2000);
 
-    // Set up device data listener
-    deviceManager.onData((data) => {
+    // Set up device data listener (replace any previous one so pause/resume doesn't stack listeners)
+    this.unsubscribeDeviceData?.();
+    this.unsubscribeDeviceData = deviceManager.onData((data) => {
       if (this.isRecording && this.currentSession) {
         this.addDataPoint(data);
       }
@@ -132,6 +135,10 @@ export class SessionRecorder {
     if (this.recordingInterval) {
       clearInterval(this.recordingInterval);
       this.recordingInterval = null;
+    }
+    if (this.unsubscribeDeviceData) {
+      this.unsubscribeDeviceData();
+      this.unsubscribeDeviceData = null;
     }
   }
 
@@ -171,23 +178,11 @@ export class SessionRecorder {
     this.currentSession.dataPoints.push(dataPoint);
   }
 
-  private addDataPoint(ftmsData: any): void {
+  private addDataPoint(ftmsData: FTMSData): void {
     if (!this.currentSession) return;
 
-    // Only add data point if we have meaningful data
-    const hasValidData = ftmsData && (
-      ftmsData.speed > 0 ||
-      ftmsData.cadence > 0 ||
-      ftmsData.power > 0 ||
-      ftmsData.heartRate > 0 ||
-      ftmsData.distance > 0 ||
-      ftmsData.calories > 0
-    );
-
-    if (!hasValidData) {
-      return; // Don't add empty data points
-    }
-
+    // Always add data points to maintain consistent recording intervals
+    // This ensures we capture the full workout profile including rest periods
     const dataPoint: MetricDataPoint = {
       timestamp: Date.now(),
       metrics: {

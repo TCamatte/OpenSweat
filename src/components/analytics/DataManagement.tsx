@@ -5,25 +5,28 @@ import { ExportData, ImportResult } from '@/types';
 
 export default function DataManagement() {
   const [isClearing, setIsClearing] = useState(false);
-  const [stats, setStats] = useState<any>(null);
+  const [stats, setStats] = useState<Awaited<ReturnType<typeof storageManager.getDatabaseStats>> | null>(null);
   const [isImporting, setIsImporting] = useState(false);
   const [importStatus, setImportStatus] = useState<string>('');
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { loadRecentSessions } = useAppStore();
 
-  const loadStats = async () => {
-    try {
-      const dbStats = await storageManager.getDatabaseStats();
-      setStats(dbStats);
-    } catch (error) {
-      console.error('Failed to load database stats:', error);
-    }
-  };
+  // Bump to (re)load the database stats
+  const [statsVersion, setStatsVersion] = useState(0);
+  const loadStats = () => setStatsVersion(v => v + 1);
 
   useEffect(() => {
-    loadStats();
-  }, []);
+    let cancelled = false;
+    storageManager.getDatabaseStats()
+      .then(dbStats => {
+        if (!cancelled) setStats(dbStats);
+      })
+      .catch(error => console.error('Failed to load database stats:', error));
+    return () => {
+      cancelled = true;
+    };
+  }, [statsVersion]);
 
   const handleClearHistoryData = async () => {
     if (!confirm('Are you sure you want to clear all workout history? This will permanently delete all workout sessions and metrics data. This action cannot be undone.')) {
@@ -34,7 +37,7 @@ export default function DataManagement() {
     try {
       await storageManager.clearHistoryData();
       await loadRecentSessions(); // Refresh the app store
-      await loadStats();
+      loadStats();
       alert('Workout history cleared successfully');
     } catch (error) {
       console.error('Failed to clear history data:', error);
@@ -53,7 +56,7 @@ export default function DataManagement() {
     try {
       await storageManager.clearAnalyticsData();
       await loadRecentSessions(); // Refresh the app store
-      await loadStats();
+      loadStats();
       alert('Analytics data cleared successfully');
     } catch (error) {
       console.error('Failed to clear analytics data:', error);
@@ -71,7 +74,7 @@ export default function DataManagement() {
     setIsClearing(true);
     try {
       await storageManager.clearWorkoutPlans();
-      await loadStats();
+      loadStats();
       alert('Custom workout plans cleared successfully');
     } catch (error) {
       console.error('Failed to clear workout plans:', error);
@@ -94,7 +97,7 @@ export default function DataManagement() {
     try {
       await storageManager.clearAllData();
       await loadRecentSessions(); // Refresh the app store
-      await loadStats();
+      loadStats();
       alert('All data cleared successfully');
     } catch (error) {
       console.error('Failed to clear all data:', error);
@@ -154,7 +157,7 @@ export default function DataManagement() {
       if (result.success) {
         setImportStatus('Import completed successfully!');
         await loadRecentSessions();
-        await loadStats();
+        loadStats();
       } else {
         setImportStatus('Import completed with errors. Check details below.');
       }

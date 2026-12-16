@@ -1,4 +1,4 @@
-import { WorkoutPlan, WorkoutStep } from '@/types';
+import { WorkoutPlan } from '@/types';
 
 export const createWorkoutTemplates = (): WorkoutPlan[] => {
   const now = Date.now();
@@ -495,7 +495,7 @@ export const searchTemplates = (query: string): WorkoutPlan[] => {
 
   return templates.filter(template =>
     template.name.toLowerCase().includes(lowercaseQuery) ||
-    template.description.toLowerCase().includes(lowercaseQuery) ||
+    template.description?.toLowerCase().includes(lowercaseQuery) ||
     template.tags.some(tag => tag.toLowerCase().includes(lowercaseQuery))
   );
 };

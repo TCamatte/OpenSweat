@@ -1,7 +1,7 @@
 import { useWorkoutStore } from '@/core/storage/app-store';
 
 export default function WorkoutAverages() {
-  const { averageMetrics, isActive } = useWorkoutStore();
+  const { averageMetrics } = useWorkoutStore();
 
   if (Object.keys(averageMetrics).length === 0) {
     console.log("Can't display averages");

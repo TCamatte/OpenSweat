@@ -3,6 +3,18 @@ import { storageManager } from '@/core/storage/local-storage-manager';
 import { performanceAnalytics } from '@/core/analytics/performance-analytics';
 import { WorkoutSession, PersonalRecord } from '@/types';
 
+// A session as exported: raw data points are only included when requested
+type ExportedSession =
+  Pick<WorkoutSession, 'id' | 'startTime' | 'endTime' | 'workoutName' | 'summary' | 'equipmentId'> &
+  Partial<Pick<WorkoutSession, 'dataPoints'>>;
+
+interface ExportPayload {
+  sessions?: ExportedSession[];
+  personalRecords?: PersonalRecord[];
+  analytics?: Record<string, unknown>;
+  exportInfo?: Record<string, unknown>;
+}
+
 interface ExportOptions {
   format: 'json' | 'csv' | 'tcx' | 'gpx';
   dataType: 'sessions' | 'records' | 'analytics' | 'all';
@@ -50,7 +62,7 @@ export default function DataExport() {
 
   const prepareExportData = async () => {
     const timeRange = getTimeRange();
-    let data: any = {};
+    const data: ExportPayload = {};
 
     if (exportOptions.dataType === 'sessions' || exportOptions.dataType === 'all') {
       setExportStatus('Loading workout sessions...');
@@ -148,19 +160,19 @@ export default function DataExport() {
     return `opensweat-${dataType}-${timeRange}-${timestamp}`;
   };
 
-  const downloadJSON = (data: any, filename: string) => {
+  const downloadJSON = (data: ExportPayload, filename: string) => {
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     downloadBlob(blob, `${filename}.json`);
   };
 
-  const downloadCSV = (data: any, filename: string) => {
+  const downloadCSV = (data: ExportPayload, filename: string) => {
     let csvContent = '';
 
     if (data.sessions) {
       csvContent += 'WORKOUT SESSIONS\n';
       csvContent += 'Date,Duration (min),Calories,Avg Power (W),Max Power (W),Avg Cadence,Max Cadence,Avg Heart Rate,Max Heart Rate\n';
 
-      data.sessions.forEach((session: any) => {
+      data.sessions.forEach((session) => {
         const date = new Date(session.startTime).toLocaleDateString();
         const duration = session.summary ? Math.round(session.summary.totalDuration / 60000) : 0;
         const calories = session.summary?.estimatedCalories || 0;
@@ -191,7 +203,7 @@ export default function DataExport() {
     downloadBlob(blob, `${filename}.csv`);
   };
 
-  const downloadTCX = (data: any, filename: string) => {
+  const downloadTCX = (data: ExportPayload, filename: string) => {
     if (!data.sessions || data.sessions.length === 0) {
       throw new Error('No session data available for TCX export');
     }
@@ -200,7 +212,7 @@ export default function DataExport() {
 <TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2">
   <Activities>`;
 
-    data.sessions.forEach((session: WorkoutSession) => {
+    data.sessions.forEach((session) => {
       if (!session.dataPoints || session.dataPoints.length === 0) return;
 
       const startTime = new Date(session.startTime).toISOString();
@@ -245,7 +257,7 @@ export default function DataExport() {
     downloadBlob(blob, `${filename}.tcx`);
   };
 
-  const downloadGPX = (data: any, filename: string) => {
+  const downloadGPX = (data: ExportPayload, filename: string) => {
     // GPX is primarily for GPS data, but we can create a basic structure
     let gpxContent = `<?xml version="1.0" encoding="UTF-8"?>
 <gpx version="1.1" creator="OpenSweat">
@@ -255,7 +267,7 @@ export default function DataExport() {
   </metadata>`;
 
     if (data.sessions) {
-      data.sessions.forEach((session: WorkoutSession, sessionIndex: number) => {
+      data.sessions.forEach((session, sessionIndex) => {
         gpxContent += `
   <trk>
     <name>Workout ${sessionIndex + 1} - ${new Date(session.startTime).toLocaleDateString()}</name>
@@ -352,7 +364,7 @@ export default function DataExport() {
                   name="format"
                   value={format}
                   checked={exportOptions.format === format}
-                  onChange={(e) => setExportOptions({ ...exportOptions, format: e.target.value as any })}
+                  onChange={(e) => setExportOptions({ ...exportOptions, format: e.target.value as ExportOptions['format'] })}
                   className="text-blue-600 focus:ring-blue-500"
                 />
                 <div>
@@ -377,7 +389,7 @@ export default function DataExport() {
                   name="dataType"
                   value={dataType}
                   checked={exportOptions.dataType === dataType}
-                  onChange={(e) => setExportOptions({ ...exportOptions, dataType: e.target.value as any })}
+                  onChange={(e) => setExportOptions({ ...exportOptions, dataType: e.target.value as ExportOptions['dataType'] })}
                   className="text-blue-600 focus:ring-blue-500"
                 />
                 <div>
@@ -396,7 +408,7 @@ export default function DataExport() {
           </label>
           <select
             value={exportOptions.timeRange}
-            onChange={(e) => setExportOptions({ ...exportOptions, timeRange: e.target.value as any })}
+            onChange={(e) => setExportOptions({ ...exportOptions, timeRange: e.target.value as ExportOptions['timeRange'] })}
             className="w-full p-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
           >
             <option value="week">Last Week</option>

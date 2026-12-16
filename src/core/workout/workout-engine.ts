@@ -2,7 +2,6 @@ import {
   WorkoutPlan,
   WorkoutStep,
   WorkoutSession,
-  MetricDataPoint,
   EquipmentProfile
 } from '@/types';
 import { deviceManager } from '@/core/bluetooth/device-manager';
@@ -94,15 +93,17 @@ export class WorkoutEngine {
     }
 
     // Apply first step targets
-      console.log("will do applyStepTargets");
-    await this.applyStepTargets(this.state.currentStep);
-
+    console.log("will do applyStepTargets");
+    if(this.state.currentStep){
+      await this.applyStepTargets(this.state.currentStep);
+    }
+    
     // Start update loop
       console.log("will do startUpdateLoop");
     this.startUpdateLoop();
 
     // Notify callbacks
-    if (this.callbacks.onStepChange) {
+    if (this.callbacks.onStepChange && this.state.currentStep) {
       this.callbacks.onStepChange(this.state.currentStep, this.state.currentStepIndex);
     }
 
@@ -228,7 +229,7 @@ export class WorkoutEngine {
     this.state.currentStep = step;
     this.state.nextStep = nextStep;
     this.state.stepStartTime = now;
-    this.state.stepElapsedTime = 0;
+    this.state.stepElapsedTime = 1;
 
     // Apply new step targets
     await this.applyStepTargets(step);

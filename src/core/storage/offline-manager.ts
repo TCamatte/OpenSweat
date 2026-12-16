@@ -158,9 +158,7 @@ export class OfflineManager {
         window.location.reload();
       });
 
-      if (this.wb.waiting) {
-        this.wb.messageSkipWaiting();
-      }
+      this.wb.messageSkipWaiting();
     }
   }
 
