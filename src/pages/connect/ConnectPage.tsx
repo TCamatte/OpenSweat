@@ -1,15 +1,65 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useAppStore, useEquipmentStore } from '@/core/storage/app-store';
 import { deviceManager } from '@/core/bluetooth/device-manager';
 import { EquipmentType } from '@/types';
 import { bleLog } from '@/core/bluetooth/ble-logger';
+import { BleLinkStuckError } from '@/core/bluetooth/ftms-service';
+
+/*
+ * Bluetooth link reset through a page reload.
+ * When the device accepts the connection but never answers the notification request
+ * (BleLinkStuckError), retrying from the same page reuses the same stuck link: Chrome only
+ * fully releases it when the page unloads. So we reload once, remember what the user was
+ * doing, and let the device a few seconds to drop the old link before the next attempt
+ * (which needs a new tap: the device picker requires a user gesture).
+ */
+const RESET_KEY = 'opensweat-ble-reset';
+const RESET_WAIT_MS = 5000;
+const RESET_VALID_MS = 2 * 60 * 1000;
+
+interface PendingReset {
+  equipmentType: EquipmentType;
+  at: number;
+}
+
+function readPendingReset(): PendingReset | null {
+  try {
+    const raw = sessionStorage.getItem(RESET_KEY);
+    if (!raw) return null;
+    const reset = JSON.parse(raw) as PendingReset;
+    return Date.now() - reset.at < RESET_VALID_MS ? reset : null;
+  } catch {
+    return null;
+  }
+}
+
+function clearPendingReset(): void {
+  sessionStorage.removeItem(RESET_KEY);
+}
 
 export default function ConnectPage() {
   const { bluetooth, connectedEquipment, setBluetoothState, setConnectedEquipment } = useAppStore();
   const { isScanning, connectionError, setScanning, setConnectionError } = useEquipmentStore();
-  const [selectedDeviceType, setSelectedDeviceType] = useState<EquipmentType>('bike');
+  const [pendingReset, setPendingReset] = useState<PendingReset | null>(readPendingReset);
+  const [selectedDeviceType, setSelectedDeviceType] = useState<EquipmentType>(
+    () => readPendingReset()?.equipmentType ?? 'bike'
+  );
   const [connectStatus, setConnectStatus] = useState<string>('');
   const [logCopied, setLogCopied] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+
+  // Countdown while the device drops the previous link after a reset reload
+  const resetReadyAt = pendingReset ? pendingReset.at + RESET_WAIT_MS : 0;
+  const resetSecondsLeft = Math.max(0, Math.ceil((resetReadyAt - now) / 1000));
+  useEffect(() => {
+    if (!resetReadyAt) return;
+    const timer = window.setInterval(() => {
+      const t = Date.now();
+      setNow(t);
+      if (t >= resetReadyAt) window.clearInterval(timer);
+    }, 250);
+    return () => window.clearInterval(timer);
+  }, [resetReadyAt]);
 
   const handleCopyLog = async () => {
     const text = bleLog.dump() || '(log is empty)';
@@ -46,9 +96,32 @@ export default function ConnectPage() {
       });
 
       console.log('Connected to device:', equipmentProfile.name);
+      clearPendingReset();
+      setPendingReset(null);
 
     } catch (error) {
       console.error('Connection failed:', error);
+
+      if (error instanceof BleLinkStuckError) {
+        if (!readPendingReset()) {
+          // First time: reload the page to fully release the Bluetooth link
+          const reset: PendingReset = { equipmentType: selectedDeviceType, at: Date.now() };
+          sessionStorage.setItem(RESET_KEY, JSON.stringify(reset));
+          bleLog.warn('Bluetooth link stuck: reloading the page to release it');
+          setConnectStatus('Resetting Bluetooth link...');
+          window.location.reload();
+          return;
+        }
+        // Already reset once and still stuck: don't loop, ask the user to reset the hardware
+        clearPendingReset();
+        setPendingReset(null);
+        setConnectionError(
+          'The bike still did not respond after resetting the Bluetooth link. ' +
+          "Turn the bike off and on, switch your phone's Bluetooth off and on, then try again."
+        );
+        return;
+      }
+
       setConnectionError(error instanceof Error ? error.message : 'Connection failed');
     } finally {
       setScanning(false);
@@ -160,11 +233,21 @@ export default function ConnectPage() {
             </div>
           </div>
 
+          {/* Shown after an automatic reset reload */}
+          {pendingReset && !isScanning && (
+            <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm text-amber-900">
+              The bike didn't respond, so the Bluetooth link was reset.{' '}
+              {resetSecondsLeft > 0
+                ? 'Please wait a moment...'
+                : <>Tap <strong>Connect</strong> and select your bike again.</>}
+            </div>
+          )}
+
           {/* Connect Button */}
           <div>
             <button
               onClick={handleConnect}
-              disabled={isScanning}
+              disabled={isScanning || resetSecondsLeft > 0}
               className="w-full bg-blue-600 text-white py-4 px-6 rounded-xl font-semibold hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed transition-colors"
             >
               {isScanning ? (
@@ -172,6 +255,8 @@ export default function ConnectPage() {
                   <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
                   <span>{connectStatus || 'Scanning for devices...'}</span>
                 </div>
+              ) : resetSecondsLeft > 0 ? (
+                `Resetting Bluetooth link... ${resetSecondsLeft}s`
               ) : (
                 `Connect ${selectedDeviceType.charAt(0).toUpperCase() + selectedDeviceType.slice(1)}`
               )}

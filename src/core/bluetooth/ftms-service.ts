@@ -3,6 +3,18 @@ import { bleLog, withTimeout } from './ble-logger';
 
 const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
+/**
+ * The device accepted the connection but never answered the notification subscription.
+ * Observed on Android with Domyos bikes: retrying on the same page reuses the same stuck link
+ * (gatt.disconnect() doesn't fully release it); only a page unload does. See ConnectPage.
+ */
+export class BleLinkStuckError extends Error {
+  constructor(detail: string) {
+    super(`The device did not respond to the notification request (${detail})`);
+    this.name = 'BleLinkStuckError';
+  }
+}
+
 export class FTMSService {
   private device: BluetoothDevice | null = null;
   private server: BluetoothRemoteGATTServer | null = null;
@@ -27,8 +39,6 @@ export class FTMSService {
   private static readonly GATT_STEP_TIMEOUT_MS = 8000;
   private static readonly GATT_CONNECT_ATTEMPTS = 3;
   private static readonly GATT_RETRY_DELAY_MS = 1000;
-  // Full connect → discover → notify attempts (each one starts with a fresh GATT link)
-  private static readonly SETUP_ATTEMPTS = 3;
   private static readonly PRE_NOTIFY_DELAY_MS = 500;
   private static readonly NOTIFY_TIMEOUT_MS = 6000;
 
@@ -134,33 +144,9 @@ export class FTMSService {
     this.connecting = true;
 
     try {
-      let lastError: unknown;
-      for (let attempt = 1; attempt <= FTMSService.SETUP_ATTEMPTS; attempt++) {
-        try {
-          await this.setupSession(device, equipmentType, status, attempt);
-          bleLog.info('FTMS connection established successfully');
-          return device;
-        } catch (error) {
-          lastError = error;
-          bleLog.warn(`session setup attempt ${attempt}/${FTMSService.SETUP_ATTEMPTS} failed:`, error);
-          // Drop the GATT link entirely before trying again: on Android a stuck GATT operation
-          // (e.g. the CCCD write behind startNotifications) only clears with a reconnection.
-          this.dataCharacteristic?.removeEventListener('characteristicvaluechanged', this.boundDataHandler);
-          this.dataCharacteristic = null;
-          this.controlCharacteristic = null;
-          this.service = null;
-          this.server = null;
-          try {
-            device.gatt?.disconnect();
-          } catch (e) {
-            bleLog.warn('gatt.disconnect() between attempts threw:', e);
-          }
-          if (attempt < FTMSService.SETUP_ATTEMPTS) {
-            await delay(FTMSService.GATT_RETRY_DELAY_MS);
-          }
-        }
-      }
-      throw lastError instanceof Error ? lastError : new Error('Unable to set up FTMS session');
+      await this.setupSession(device, equipmentType, status);
+      bleLog.info('FTMS connection established successfully');
+      return device;
 
     } catch (error) {
       bleLog.error('Failed to connect to FTMS device:', error);
@@ -173,12 +159,11 @@ export class FTMSService {
     }
   }
 
-  /** One full attempt: GATT connect, discovery, then enabling data notifications. */
+  /** GATT connect, service discovery, then enabling data notifications. */
   private async setupSession(
     device: BluetoothDevice,
     equipmentType: 'bike' | 'treadmill' | 'rower',
-    status: (s: string) => void,
-    attempt: number
+    status: (s: string) => void
   ): Promise<void> {
     // Connect to GATT server (with timeout + retries)
     this.server = await this.connectGattWithRetry(device, status);
@@ -223,9 +208,7 @@ export class FTMSService {
     bleLog.debug(`data characteristic properties: notify=${props.notify} indicate=${props.indicate} read=${props.read}`);
 
     // Start notifications for data
-    status(attempt > 1
-      ? `Starting notifications (attempt ${attempt}/${FTMSService.SETUP_ATTEMPTS})...`
-      : 'Starting notifications...');
+    status('Starting notifications...');
     await this.enableNotifications(this.dataCharacteristic);
   }
 
@@ -270,7 +253,7 @@ export class FTMSService {
       }
     } catch (error) {
       bleLog.warn(`enabling notifications failed after ${Math.round(performance.now() - t0)}ms:`, error);
-      throw error;
+      throw new BleLinkStuckError(error instanceof Error ? error.message : String(error));
     } finally {
       characteristic.removeEventListener('characteristicvaluechanged', onFirstData);
     }
