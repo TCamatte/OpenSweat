@@ -1,6 +1,8 @@
 import { FTMSData } from '@/types';
 import { bleLog, withTimeout } from './ble-logger';
 
+const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
 export class FTMSService {
   private device: BluetoothDevice | null = null;
   private server: BluetoothRemoteGATTServer | null = null;
@@ -25,6 +27,10 @@ export class FTMSService {
   private static readonly GATT_STEP_TIMEOUT_MS = 8000;
   private static readonly GATT_CONNECT_ATTEMPTS = 3;
   private static readonly GATT_RETRY_DELAY_MS = 1000;
+  // Full connect → discover → notify attempts (each one starts with a fresh GATT link)
+  private static readonly SETUP_ATTEMPTS = 3;
+  private static readonly PRE_NOTIFY_DELAY_MS = 500;
+  private static readonly NOTIFY_TIMEOUT_MS = 6000;
 
   private boundDataHandler = this.handleDataNotification.bind(this);
   private boundDisconnectHandler = this.handleGattDisconnected.bind(this);
@@ -128,52 +134,33 @@ export class FTMSService {
     this.connecting = true;
 
     try {
-      // Connect to GATT server (with timeout + retries)
-      this.server = await this.connectGattWithRetry(device, status);
-
-      status('Discovering FTMS service...');
-      this.service = await this.timed(
-        this.server.getPrimaryService(FTMSService.FTMS_SERVICE_UUID),
-        'getPrimaryService(FTMS)'
-      );
-
-      // Get data characteristic based on equipment type
-      const dataUUID = equipmentType === 'bike'
-        ? FTMSService.INDOOR_BIKE_DATA_UUID
-        : FTMSService.TREADMILL_DATA_UUID;
-
-      status('Reading characteristics...');
-      this.dataCharacteristic = await this.timed(
-        this.service.getCharacteristic(dataUUID),
-        `getCharacteristic(data 0x${dataUUID.toString(16)})`
-      );
-
-      // Try to get control characteristic (optional)
-      try {
-        this.controlCharacteristic = await this.timed(
-          this.service.getCharacteristic(FTMSService.FITNESS_MACHINE_CONTROL_POINT_UUID),
-          'getCharacteristic(control point)'
-        );
-      } catch (error) {
-        bleLog.warn('Control characteristic not available:', error);
+      let lastError: unknown;
+      for (let attempt = 1; attempt <= FTMSService.SETUP_ATTEMPTS; attempt++) {
+        try {
+          await this.setupSession(device, equipmentType, status, attempt);
+          bleLog.info('FTMS connection established successfully');
+          return device;
+        } catch (error) {
+          lastError = error;
+          bleLog.warn(`session setup attempt ${attempt}/${FTMSService.SETUP_ATTEMPTS} failed:`, error);
+          // Drop the GATT link entirely before trying again: on Android a stuck GATT operation
+          // (e.g. the CCCD write behind startNotifications) only clears with a reconnection.
+          this.dataCharacteristic?.removeEventListener('characteristicvaluechanged', this.boundDataHandler);
+          this.dataCharacteristic = null;
+          this.controlCharacteristic = null;
+          this.service = null;
+          this.server = null;
+          try {
+            device.gatt?.disconnect();
+          } catch (e) {
+            bleLog.warn('gatt.disconnect() between attempts threw:', e);
+          }
+          if (attempt < FTMSService.SETUP_ATTEMPTS) {
+            await delay(FTMSService.GATT_RETRY_DELAY_MS);
+          }
+        }
       }
-
-      try {
-        await this.timed(
-          this.service.getCharacteristic(FTMSService.SUPPORTED_RESISTANCE_LEVEL_RANGE),
-          'getCharacteristic(resistance range)'
-        );
-      } catch (error) {
-        bleLog.warn('Resistance range characteristic not available:', error);
-      }
-
-      // Start notifications for data
-      status('Starting notifications...');
-      await this.timed(this.dataCharacteristic.startNotifications(), 'startNotifications(data)');
-      this.dataCharacteristic.addEventListener('characteristicvaluechanged', this.boundDataHandler);
-
-      bleLog.info('FTMS connection established successfully');
-      return device;
+      throw lastError instanceof Error ? lastError : new Error('Unable to set up FTMS session');
 
     } catch (error) {
       bleLog.error('Failed to connect to FTMS device:', error);
@@ -183,6 +170,109 @@ export class FTMSService {
       throw error;
     } finally {
       this.connecting = false;
+    }
+  }
+
+  /** One full attempt: GATT connect, discovery, then enabling data notifications. */
+  private async setupSession(
+    device: BluetoothDevice,
+    equipmentType: 'bike' | 'treadmill' | 'rower',
+    status: (s: string) => void,
+    attempt: number
+  ): Promise<void> {
+    // Connect to GATT server (with timeout + retries)
+    this.server = await this.connectGattWithRetry(device, status);
+
+    status('Discovering FTMS service...');
+    this.service = await this.timed(
+      this.server.getPrimaryService(FTMSService.FTMS_SERVICE_UUID),
+      'getPrimaryService(FTMS)'
+    );
+
+    // Get data characteristic based on equipment type
+    const dataUUID = equipmentType === 'bike'
+      ? FTMSService.INDOOR_BIKE_DATA_UUID
+      : FTMSService.TREADMILL_DATA_UUID;
+
+    status('Reading characteristics...');
+    this.dataCharacteristic = await this.timed(
+      this.service.getCharacteristic(dataUUID),
+      `getCharacteristic(data 0x${dataUUID.toString(16)})`
+    );
+
+    // Try to get control characteristic (optional)
+    try {
+      this.controlCharacteristic = await this.timed(
+        this.service.getCharacteristic(FTMSService.FITNESS_MACHINE_CONTROL_POINT_UUID),
+        'getCharacteristic(control point)'
+      );
+    } catch (error) {
+      bleLog.warn('Control characteristic not available:', error);
+    }
+
+    try {
+      await this.timed(
+        this.service.getCharacteristic(FTMSService.SUPPORTED_RESISTANCE_LEVEL_RANGE),
+        'getCharacteristic(resistance range)'
+      );
+    } catch (error) {
+      bleLog.warn('Resistance range characteristic not available:', error);
+    }
+
+    const props = this.dataCharacteristic.properties;
+    bleLog.debug(`data characteristic properties: notify=${props.notify} indicate=${props.indicate} read=${props.read}`);
+
+    // Start notifications for data
+    status(attempt > 1
+      ? `Starting notifications (attempt ${attempt}/${FTMSService.SETUP_ATTEMPTS})...`
+      : 'Starting notifications...');
+    await this.enableNotifications(this.dataCharacteristic);
+  }
+
+  /**
+   * Enables notifications on the data characteristic.
+   * On Android Chrome the startNotifications() promise sometimes never settles even though the
+   * descriptor write went through and the device is already streaming data. So the listener is
+   * attached first, and the step succeeds as soon as either the promise resolves or the first
+   * notification arrives.
+   */
+  private async enableNotifications(characteristic: BluetoothRemoteGATTCharacteristic): Promise<void> {
+    // Give the Android GATT stack a moment to settle after service discovery
+    await delay(FTMSService.PRE_NOTIFY_DELAY_MS);
+
+    characteristic.addEventListener('characteristicvaluechanged', this.boundDataHandler);
+
+    const t0 = performance.now();
+    let onFirstData: () => void = () => {};
+    const firstData = new Promise<'data'>(resolve => {
+      onFirstData = () => resolve('data');
+      characteristic.addEventListener('characteristicvaluechanged', onFirstData, { once: true });
+    });
+
+    const start = characteristic.startNotifications().then(() => 'resolved' as const);
+    // Log a late settlement so we can see in the logs whether it ever completes
+    start.then(
+      () => bleLog.debug(`startNotifications() promise settled after ${Math.round(performance.now() - t0)}ms`),
+      (e) => bleLog.warn(`startNotifications() rejected after ${Math.round(performance.now() - t0)}ms:`, e)
+    );
+
+    try {
+      const winner = await withTimeout(
+        Promise.race([start, firstData]),
+        FTMSService.NOTIFY_TIMEOUT_MS,
+        'startNotifications(data) / first data'
+      );
+      const ms = Math.round(performance.now() - t0);
+      if (winner === 'data') {
+        bleLog.warn(`first data notification received after ${ms}ms while startNotifications() is still pending: continuing`);
+      } else {
+        bleLog.info(`startNotifications(data) ok in ${ms}ms`);
+      }
+    } catch (error) {
+      bleLog.warn(`enabling notifications failed after ${Math.round(performance.now() - t0)}ms:`, error);
+      throw error;
+    } finally {
+      characteristic.removeEventListener('characteristicvaluechanged', onFirstData);
     }
   }
 
@@ -212,7 +302,7 @@ export class FTMSService {
           bleLog.warn('gatt.disconnect() during retry threw:', e);
         }
         if (attempt < FTMSService.GATT_CONNECT_ATTEMPTS) {
-          await new Promise(r => setTimeout(r, FTMSService.GATT_RETRY_DELAY_MS));
+          await delay(FTMSService.GATT_RETRY_DELAY_MS);
         }
       }
     }
