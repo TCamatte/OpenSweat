@@ -24,15 +24,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - id: version
+        run: |
+          VERSION=$(jq -r .version package.json)
+          SHA_SHORT=$(git rev-parse --short=7 HEAD)
+          echo "tag=${VERSION}-${SHA_SHORT}" >> "$GITHUB_OUTPUT"
+
       - id: meta
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository_owner }}/opensweat
           tags: |
+            type=raw,value=${{ steps.version.outputs.tag }}
             type=raw,value=latest,enable={{is_default_branch}}
-            type=ref,event=branch
-            type=semver,pattern={{version}}
-            type=sha,format=short
 
       - uses: docker/build-push-action@v6
         with:
